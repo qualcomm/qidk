@@ -289,10 +289,10 @@ bool loadInputUserBuffer_BB(std::unordered_map<std::string, std::vector<float32_
 }
 
 
-void preprocess_pose(std::vector<float32_t> &dest_buffer, const cv::Mat &img, double center[], double scale[], const float &top, const float &bottom, const float &left, const float &right)
+void preprocess_pose(std::vector<float32_t> &dest_buffer, const cv::Mat &img, PoseTransform& transform, const float &top, const float &bottom, const float &left, const float &right)
 {
-    getcenterscale(img.cols, img.rows, center, scale, bottom, left, top, right);
-    cv::Mat trans = get_affine_transform(HRNET_model_input_height, HRNET_model_input_width, 0, center, scale);
+    getcenterscale(img.cols, img.rows, transform, bottom, left, top, right);
+    cv::Mat trans = get_affine_transform(HRNET_model_input_height, HRNET_model_input_width, 0, transform);
     cv::Mat model_input(HRNET_model_input_width,HRNET_model_input_height, img.type());
     cv::warpAffine(img, model_input, trans,model_input.size(), cv::INTER_LINEAR);
 
@@ -314,7 +314,7 @@ bool loadInputUserBuffer_pose(std::unordered_map<std::string, std::vector<float3
                          std::unique_ptr<zdl::SNPE::SNPE>& snpe,
                          const cv::Mat &img,
                          zdl::DlSystem::UserBufferMap& inputMap,
-                         int bitWidth, double center[], double scale[], const float &top, const float &bottom, const float &left, const float &right) {
+                         int bitWidth, PoseTransform& transform, const float &top, const float &bottom, const float &left, const float &right) {
 
     // get input tensor names of the network that need to be populated
     const auto &inputNamesOpt = snpe->getInputTensorNames();
@@ -333,7 +333,7 @@ bool loadInputUserBuffer_pose(std::unordered_map<std::string, std::vector<float3
             return false;
         }
         else {
-            preprocess_pose(applicationBuffers.at(name),img, center, scale, top, bottom, left, right);
+            preprocess_pose(applicationBuffers.at(name),img, transform, top, bottom, left, right);
         }
     }
     return true;
@@ -347,11 +347,13 @@ void get_3rd_point(double a[], double b[], double dst[3][2]) {
     dst[2][0] = -a[1] + b[1] +b[0];
 }
 
-cv::Mat get_affine_transform(int dst_w, int dst_h, int inv, double center[], double scale[])
+cv::Mat get_affine_transform(int dst_w, int dst_h, int inv, const PoseTransform& transform)
 {
     float shift[] =  {0.0F, 0.0F};
 
-    double scale_tmp[] = {scale[0]*200, scale[1]*200};
+    const double center_x = transform.center_x;
+    const double center_y = transform.center_y;
+    double scale_tmp[] = {transform.scale_x * 200, transform.scale_y * 200};
     double src_w = scale_tmp[0];
 
     double src_dir[] = {0, src_w * -0.5};
@@ -361,12 +363,10 @@ cv::Mat get_affine_transform(int dst_w, int dst_h, int inv, double center[], dou
     double dst[3][2];
 
 
-    //for all columns
-    for (int z = 0; z<2; z++) {
-        src[0][z] = center[z] + scale_tmp[z] * shift[z];
-        src[1][z] =center[z] + src_dir[z] + scale_tmp[z] * shift[z];
-
-    }
+    src[0][0] = center_x + scale_tmp[0] * shift[0];
+    src[0][1] = center_y + scale_tmp[1] * shift[1];
+    src[1][0] = center_x + src_dir[0] + scale_tmp[0] * shift[0];
+    src[1][1] = center_y + src_dir[1] + scale_tmp[1] * shift[1];
     dst[0][0] = dst_w * 0.5;
     dst[0][1]=dst_h * 0.5;
     dst[1][0] = dst_w * 0.5+dst_dir[0];
@@ -400,9 +400,9 @@ cv::Mat get_affine_transform(int dst_w, int dst_h, int inv, double center[], dou
 }
 
 
-void getcenterscale(int image_width, int image_height, double center[2], double scale[2],float bottom, float left, float top, float right) {
-    center[0] = 0.0f;
-    center[1] = 0.0F;
+void getcenterscale(int image_width, int image_height, PoseTransform& transform, float bottom, float left, float top, float right) {
+    transform.center_x = 0.0;
+    transform.center_y = 0.0;
 
 //    int bottom_left_corner[] = {0,0};
 //    int top_right_corner[] = {image_width, image_height};
@@ -414,8 +414,8 @@ void getcenterscale(int image_width, int image_height, double center[2], double 
     double box_height = top_right_corner[1] - bottom_left_corner[1];
     int bottom_left_x = bottom_left_corner[0];
     int bottom_left_y = bottom_left_corner[1];
-    center[0] = bottom_left_x + (box_width * 0.5);
-    center[1] = bottom_left_y + (box_height * 0.5);
+    transform.center_x = bottom_left_x + (box_width * 0.5);
+    transform.center_y = bottom_left_y + (box_height * 0.5);
 
     double aspect_ratio = image_width * 1.0 / image_height;
     double pixel_std = 200;
@@ -430,15 +430,16 @@ void getcenterscale(int image_width, int image_height, double center[2], double 
         box_width = box_height * aspect_ratio;
     }
 
-    scale[0] = box_width * 1.0 / pixel_std;
-    scale[1] = box_height * 1.0 / pixel_std;
+    transform.scale_x = box_width * 1.0 / pixel_std;
+    transform.scale_y = box_height * 1.0 / pixel_std;
 
-    if (center[0] != -1)
-        for(int z = 0; z< 2; z++)
-            scale[z] = scale[z] * 1.25;
+    if (transform.center_x != -1) {
+        transform.scale_x *= 1.25;
+        transform.scale_y *= 1.25;
+    }
 
-    LOGI("center: %f %f",center[0],center[1]);
-    LOGI("scale : %f %f",scale[0],scale[1]);
+    LOGI("center: %f %f", transform.center_x, transform.center_y);
+    LOGI("scale : %f %f", transform.scale_x, transform.scale_y);
 }
 
 float** get_max_preds(float ***buff)
@@ -497,7 +498,7 @@ float** get_max_preds(float ***buff)
 }
 
 
-float** getCoords(std::vector<float32_t> buff, double center[], double scale[]) {
+float** getCoords(std::vector<float32_t> buff, const PoseTransform& transform) {
 
 
     int numKeypoints = 17; //NUMJOINTS; //17 keypoints are for 17 body parts. Each body port has a heat map.
@@ -540,18 +541,16 @@ float** getCoords(std::vector<float32_t> buff, double center[], double scale[]) 
         int px = (int) floor(coords[p][0] + 0.5);
         int py = (int) floor(coords[p][1] + 0.5);
         if ((1 < px) && (px < heatmap_width - 1) && (1 < py) && (py < heatmap_height - 1)) {
-            float diff[2] = {0.f};// = new float[2];
+            const float diff_x = heatmaps_converted[p][py][px + 1] - heatmaps_converted[p][py][px - 1];
+            const float diff_y = heatmaps_converted[p][py + 1][px] - heatmaps_converted[p][py - 1][px];
 
-            diff[0] = heatmaps_converted[p][py][px + 1] - heatmaps_converted[p][py][px - 1];
-            diff[1] = heatmaps_converted[p][py + 1][px] - heatmaps_converted[p][py - 1][px];
-
-            if (diff[0] > 0) {
+            if (diff_x > 0) {
                 coords[p][0] += 0.25;
             } else {
                 coords[p][0] -= 0.25;
             }
 
-            if (diff[1] > 0) {
+            if (diff_y > 0) {
                 coords[p][1] += 0.25;
             } else {
                 coords[p][1] -= 0.25;
@@ -561,21 +560,13 @@ float** getCoords(std::vector<float32_t> buff, double center[], double scale[]) 
     }
 
     //Scaling
-    cv::Mat scaletrans = get_affine_transform( heatmap_width, heatmap_height, 1,center, scale);
-
-    double trans_array[2][3];
-
-    //Mat to array
-    for (int i = 0; i < scaletrans.rows; ++i) {
-        for(int j=0;j<scaletrans.cols;++j)
-            trans_array[i][j] = scaletrans.at<double>(i,j);
-    }
+    cv::Mat scaletrans = get_affine_transform(heatmap_width, heatmap_height, 1, transform);
 
     for (int p = 0; p < numKeypoints; p++) {
         for (int i = 0; i < 2; i++) {
             float temp_sum = 0;
             for (int j = 0; j < 3; j++) {
-                temp_sum += coords[p][j] * (float) trans_array[i][j];
+                temp_sum += coords[p][j] * static_cast<float>(scaletrans.at<double>(i, j));
             }
             coords[p][i] = temp_sum;
         }

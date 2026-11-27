@@ -5,6 +5,7 @@
 
 
 #include <algorithm>
+#include <cstdlib>
 #include <cstring>
 #include <fstream>
 #include <iostream>
@@ -196,8 +197,9 @@ bool speech_to_image::deepCopyQnnTensorInfo(Qnn_Tensor_t *dst, const Qnn_Tensor_
     qParams.axisScaleOffsetEncoding.numScaleOffsets =
         QNN_TENSOR_GET_QUANT_PARAMS(src).axisScaleOffsetEncoding.numScaleOffsets;
     if (QNN_TENSOR_GET_QUANT_PARAMS(src).axisScaleOffsetEncoding.numScaleOffsets > 0) {
-      qParams.axisScaleOffsetEncoding.scaleOffset = (Qnn_ScaleOffset_t *)malloc(
-          QNN_TENSOR_GET_QUANT_PARAMS(src).axisScaleOffsetEncoding.numScaleOffsets *
+      // calloc zero-initializes the array before the per-element copy below.
+      qParams.axisScaleOffsetEncoding.scaleOffset = (Qnn_ScaleOffset_t *)calloc(
+          QNN_TENSOR_GET_QUANT_PARAMS(src).axisScaleOffsetEncoding.numScaleOffsets,
           sizeof(Qnn_ScaleOffset_t));
       if (qParams.axisScaleOffsetEncoding.scaleOffset) {
         for (size_t idx = 0;

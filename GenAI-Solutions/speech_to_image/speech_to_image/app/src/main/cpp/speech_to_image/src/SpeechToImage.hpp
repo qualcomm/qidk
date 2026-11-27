@@ -12,7 +12,6 @@ extern std::string name_png;
 extern std::string assets_path;
 extern std::string audio_path;
 extern std::string cache_path;
-char* tokenize(char* text, char* tokenizer_path);
 int initialize(std::string);
 void run_stable_diffusion(std::vector<int32_t>, std::string);
 std::string run_whisper(std::string path);

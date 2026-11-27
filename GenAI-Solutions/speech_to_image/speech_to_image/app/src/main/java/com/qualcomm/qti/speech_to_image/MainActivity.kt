@@ -38,13 +38,7 @@ class MainActivity : ComponentActivity() {
             throw Exception("Error in stable diffusion app initialization")
         }
 
-        if(0 != SpeechToImageNativeJNI.initializeTokenizer(cacheDirPath + "/tokenizer.json")){
-            throw Exception("Error in tokenizer initialization")
-        }
-
-        if(0 != SpeechToImageNativeJNI.initializeDetokenizer(cacheDirPath + "/detokenizer.json")){
-            throw Exception("Error in tokenizer initialization")
-        }
+        SpeechToImageNativeJNI.initializeTokenizers(cacheDirPath)
 
         if(isRecordAudioPermissionGranted()){
             setContent {
@@ -61,7 +55,6 @@ class MainActivity : ComponentActivity() {
     override fun onDestroy() {
         super.onDestroy()
         SpeechToImageNativeJNI.freeApp()
-        SpeechToImageNativeJNI.freeTokenizer()
         clearCacheDir(cacheDirPath)
     }
 

@@ -5,6 +5,7 @@
 
 #include <jni.h>
 #include <string>
+#include <algorithm>
 #include <iostream>
 #include "android/log.h"
 
@@ -384,13 +385,20 @@ bool loadInputUserBuffer(std::unordered_map<std::string, std::vector<float_t>>& 
             //LOGE("ASRHelper:float_t size: %d",sizeof(float_t));
             loadVector.resize( arrayLength * sizeof(float_t));
 
-            float * accumulator = reinterpret_cast<float *> (&loadVector[0]);
-            for (int idx=0; idx < arrayLength; ++idx) {
-                accumulator[idx] = inVector[j][idx];
-                if(idx<4){
-                    LOGI("ASRHelper: %d -> %f,%f", idx, accumulator[idx],inVector[j][idx]);
-                }
+            // Validate indices/sizes before any array access
+            if (arrayLength <= 0 || j >= inVector.size() || inVector[j] == nullptr ||
+                loadVector.size() < static_cast<size_t>(arrayLength)) {
+                LOGE("ASRHelper: invalid input vector/buffer for %s", name);
+                return false;
+            }
 
+            const size_t count = static_cast<size_t>(arrayLength);
+            std::copy(inVector[j], inVector[j] + count, loadVector.begin());
+
+            // Log only the first few elements (bounded by count)
+            const size_t logCount = std::min<size_t>(count, 4);
+            for (size_t k = 0; k < logCount; ++k) {
+                LOGI("ASRHelper: %zu -> %f,%f", k, loadVector[k], inVector[j][k]);
             }
         }
     }

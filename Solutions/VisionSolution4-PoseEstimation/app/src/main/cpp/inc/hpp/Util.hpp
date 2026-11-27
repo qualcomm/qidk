@@ -31,10 +31,16 @@ template <typename Container> Container& split(Container& result, const typename
 }
 
 
-cv::Mat get_affine_transform(int dst_w, int dst_h, int inv, double center[], double scale[]);
-//void getcenterscale(int image_width, int image_height, double center[2], double scale[2]);
-void getcenterscale(int image_width, int image_height, double center[2], double scale[2],float bottom, float left, float top, float right);
-float** getCoords(std::vector<float32_t> buff, double center[], double scale[]);
+struct PoseTransform {
+  double center_x = 0.0;
+  double center_y = 0.0;
+  double scale_x = 0.0;
+  double scale_y = 0.0;
+};
+
+cv::Mat get_affine_transform(int dst_w, int dst_h, int inv, const PoseTransform& transform);
+void getcenterscale(int image_width, int image_height, PoseTransform& transform, float bottom, float left, float top, float right);
+float** getCoords(std::vector<float32_t> buff, const PoseTransform& transform);
 
 #endif
 

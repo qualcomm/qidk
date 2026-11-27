@@ -7,6 +7,7 @@
 //==============================================================================
 
 #include <algorithm>
+#include <cstdlib>
 #include <cstring>
 #include <fstream>
 #include <iostream>
@@ -748,7 +749,8 @@ iotensor::StatusCode iotensor::IOTensor::allocateBuffer(T** buffer, size_t& elem
             elementCount,
             sizeof(T),
             elementCount * sizeof(T));
-  *buffer = (T*)malloc(elementCount * sizeof(T));
+  // calloc zero-initializes the buffer so it is never read uninitialized.
+  *buffer = (T*)calloc(elementCount, sizeof(T));
   if (nullptr == *buffer) {
     QNN_ERROR("mem alloc failed for *buffer");
     return StatusCode::FAILURE;

@@ -720,10 +720,9 @@ sample_app::StatusCode sample_app::QnnSampleApp::executeGraphs(float32_t* input_
           }
           float32_t* floatBuffer = nullptr;
           size_t elementCount = datautil::calculateElementCount(output_dims[outputIdx]);
-          float32_t** buffer = &floatBuffer;
 
-          *buffer = (float32_t*)malloc(elementCount * sizeof(float32_t));
-          if (nullptr == *buffer) {
+          floatBuffer = (float32_t*)calloc(elementCount, sizeof(float32_t));
+          if (nullptr == floatBuffer) {
               __android_log_print(ANDROID_LOG_ERROR, "QNN ", "mem alloc failed for *buffer\n");
               return StatusCode::FAILURE;
           }

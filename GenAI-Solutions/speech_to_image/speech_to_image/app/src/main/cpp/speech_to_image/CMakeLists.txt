@@ -9,14 +9,14 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
 # Add the source files
 # Using more specific patterns to include both .cpp and .hpp files
-file(GLOB_RECURSE SOURCE_FILES
+file(GLOB SOURCE_FILES
         "./*.cpp"
         "./src/*.cpp"
         "./src/Log/*.cpp"
         "./src/Utils/*.cpp"
         "./src/WrapperUtils/*.cpp"
         "./src/PAL/src/linux/*.cpp"
-        "./src/PAL/src/commons/*.cpp"
+        "./src/PAL/src/common/*.cpp"
         "./src/LogMel/src/*.cpp"
 )
 

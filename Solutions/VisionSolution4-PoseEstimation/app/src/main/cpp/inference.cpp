@@ -346,7 +346,7 @@ float*** execcomb(cv::Mat &img, int orig_width, int orig_height, int &numberofhu
     for(int i=0;i<numberofhuman;i++) {
 
             //ATrace_beginSection("PRE process time HRNET");
-            double center[2],scale[2];
+            PoseTransform transform;
 
             // LOGI("orig_width %d orig_hight %d", orig_width, orig_height);
             // orig_width is equal to img.cols
@@ -365,7 +365,7 @@ float*** execcomb(cv::Mat &img, int orig_width, int orig_height, int &numberofhu
 
             assert(snpe_HRNET!=nullptr);
             //Enabling opencv mat
-            if(!loadInputUserBuffer_pose(applicationInputBuffers_pose, snpe_HRNET, img, inputMap_pose, bitWidth, center,scale, top, bottom, left, right))
+            if(!loadInputUserBuffer_pose(applicationInputBuffers_pose, snpe_HRNET, img, inputMap_pose, bitWidth, transform, top, bottom, left, right))
             {
                 LOGE("Failed to load Input UserBuffer");
                 mtx.unlock();
@@ -413,7 +413,7 @@ float*** execcomb(cv::Mat &img, int orig_width, int orig_height, int &numberofhu
             //LOGI("outpose_heatmap.size(): %d",outpose_heatmap.size());
 
             float **resCoords;
-            resCoords = getCoords(outpose_heatmap,center,scale);
+            resCoords = getCoords(outpose_heatmap, transform);
             multipersoncoors[i] = resCoords;
             //ATrace_endSection();
             //LOGI("coords added");

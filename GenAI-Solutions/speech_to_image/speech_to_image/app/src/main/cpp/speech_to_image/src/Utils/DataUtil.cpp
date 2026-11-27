@@ -36,244 +36,74 @@
 using namespace qnn;
 using namespace qnn::tools;
 
-//double num_train_timesteps = 1000;
-//double beta_start = 0.00085;
-//double beta_end = 0.012;
-//double user_text_guidance = 7.5;
-
-std::string timestep_spacing = "linspace";
-std::string solver_type = "midpoint";
-std::string beta_schedule = "scaled_linear";
-std::string algorithm_type = "dpmsolver++";
-std::int32_t solver_order = 2;
+// Scheduler configuration, matching the reference used by qai_hub_models v0.65.0
+// (sd2-community/stable-diffusion-2-1 scheduler/scheduler_config.json):
+//   DDIMScheduler, scaled_linear betas [0.00085, 0.012], 1000 train steps,
+//   prediction_type = v_prediction, set_alpha_to_one = false, clip_sample = false,
+//   steps_offset = 1, timestep_spacing = leading, eta = 0.
 std::float_t beta_start = 0.00085;
 std::float_t beta_end = 0.012;
 std::int32_t num_train_timesteps = 1000;
-std::vector<float> betas;
-std::vector<float> alphas;
-std::vector<float> alphas_cumprod;
-std::vector<float> alpha_t;
-std::vector<float> sigma_t;
-std::vector<float> lambda_t;
-std::float_t init_noise_sigma = 1.0;
-std::vector<int> timesteps;
 std::int32_t num_inference_steps = 20;
-std::vector<float> sigmas;
-std::int32_t lower_order_nums = 0;
-std::float_t dynamic_thresholding_ratio = 0.995;
-std::float_t sample_max_value = 1.0;
-std::vector<std::vector<float>> model_outputs(2);
-int modelSize = 16384;
+std::int32_t steps_offset = 1;
+std::vector<float> alphas_cumprod;
+std::float_t final_alpha_cumprod = 1.0;
+std::vector<int> timesteps;
 
 extern std::string assets_path;
 
-template <typename T>
-T clamp(const T& value, const T& min_val, const T& max_val) {
-    if (value < min_val) {
-        return min_val;
-    } else if (value > max_val) {
-        return max_val;
-    } else {
-        return value;
-    }
-}
-
-std::vector<float> dpm_solver_first_order_update(std::vector<float> x0_pred, int prev_timestep, int timestep, std::vector<float> sample){
-        float lambda_t_here = lambda_t[prev_timestep];
-        float lambda_s = lambda_t[timestep];
-        float alpha_t_here = alpha_t[prev_timestep];
-        //float alpha_s = alpha_t[timestep];
-        float sigma_t_here = sigma_t[prev_timestep];
-        float sigma_s = sigma_t[timestep];
-        float h = lambda_t_here - lambda_s;
-        std::vector<float> x_t(sample.size());
-        for (size_t i = 0; i < sample.size(); ++i) {
-          x_t[i] = (sigma_t_here / sigma_s) * sample[i]
-                - (alpha_t_here * (std::exp(-h) - 1.0f)) * x0_pred[i];
-          
-        }
-        return x_t;
-}
-
-// Function to compute the sample tensor at the previous timestep
-std::vector<float> multistep_dpm_solver_second_order_update(
-    int prev_timestep,
-    const std::vector<int>& timestep_list,
-    std::vector<float> sample
-) {
-    std::vector<float> noise = {};
-    int t = prev_timestep;
-    int s0 = timestep_list.back();
-    int s1 = timestep_list[timestep_list.size() - 2];
-    std::vector<float> m0 = model_outputs.back();
-    std::vector<float> m1 = model_outputs[model_outputs.size() - 2];
-    float lambda_t_here = lambda_t[t];
-    float lambda_s0 = lambda_t[s0];
-    float lambda_s1 = lambda_t[s1];
-    float alpha_t_here = alpha_t[t];
-    float sigma_t_here = sigma_t[t];
-    float sigma_s0 = sigma_t[s0];
-    float h = lambda_t_here - lambda_s0;
-    float h_0 = lambda_s0 - lambda_s1;
-    float r0 = h_0 / h;
-    
-    if(m0.size() == 0){
-      for(size_t i=0; i< m1.size(); i++){
-        m0.push_back(0);
-      }
-    }
-
-    if(m1.size() == 0){
-      for(size_t i=0; i< m0.size(); i++){
-        m1.push_back(0);
-      }
-    }
-
-    std::vector<float> D0 = m0;
-    std::vector<float> D1(m0.size());
-    for (size_t i = 0; i < m0.size(); ++i) {
-        D1[i] = (1.0f / r0) * (m0[i] - m1[i]);
-    }
-    std::vector<float> x_t(sample.size());
-    for (size_t i = 0; i < sample.size(); ++i) {
-            x_t[i] = (sigma_t_here / sigma_s0) * sample[i]
-                - (alpha_t_here * (std::exp(-h) - 1.0f)) * D0[i]
-                - 0.5f * (alpha_t_here * (std::exp(-h) - 1.0f)) * D1[i];
-    }
-    return x_t;
-}
-
-
-// Function to find the index where lambda_min_clipped would be inserted
-int searchsorted(std::vector<float>& lambda_t) {
-    auto it = std::lower_bound(lambda_t.begin(), lambda_t.end(), -1*std::numeric_limits<float>::infinity());
-    return std::distance(lambda_t.begin(), it);
-}
-
-std::vector<float> compute_cumulative_product(const std::vector<float>& alphas) {
-    std::vector<float> alphas_cumprod;
-    float cumulative_product = 1.0;
-
-    for (const float alpha : alphas) {
-        cumulative_product *= alpha;
-        alphas_cumprod.push_back(cumulative_product);
-    }
-
-    return alphas_cumprod;
-}
-
-std::vector<float> compute_betas() {
+static std::vector<float> compute_alphas_cumprod() {
+    // scaled_linear: betas = linspace(sqrt(beta_start), sqrt(beta_end), N) ** 2
     std::vector<float> result;
-
-    // Calculate the square root of beta_start and beta_end
-    float sqrt_beta_start = std::sqrt(beta_start);
-    float sqrt_beta_end = std::sqrt(beta_end);
-
-    // Compute the step size
-    float step_size = (sqrt_beta_end - sqrt_beta_start) / (num_train_timesteps - 1);
-
-    // Generate the values and square them
-    for(int i = 0; i < num_train_timesteps; ++i) {
-        float sqrt_beta = sqrt_beta_start + i * step_size;
-        result.push_back(sqrt_beta * sqrt_beta);
+    result.reserve(num_train_timesteps);
+    double sqrt_beta_start = std::sqrt(static_cast<double>(beta_start));
+    double sqrt_beta_end = std::sqrt(static_cast<double>(beta_end));
+    double step_size = (sqrt_beta_end - sqrt_beta_start) / (num_train_timesteps - 1);
+    double cumulative_product = 1.0;
+    for (int i = 0; i < num_train_timesteps; ++i) {
+        double sqrt_beta = sqrt_beta_start + i * step_size;
+        cumulative_product *= (1.0 - sqrt_beta * sqrt_beta);
+        result.push_back(static_cast<float>(cumulative_product));
     }
-
     return result;
 }
 
 void  datautil::initialize_scheduler(){
+    alphas_cumprod = compute_alphas_cumprod();
+    // set_alpha_to_one = false -> the final step uses alphas_cumprod[0]
+    final_alpha_cumprod = alphas_cumprod[0];
 
-    for(int i=0; i<modelSize; i++){
-      model_outputs[0].push_back(0);
-      model_outputs[1].push_back(0);
-    }
-
-    betas = compute_betas();
-    for(auto value:betas){
-        alphas.push_back(1.0 - value);
-    }
-    alphas_cumprod = compute_cumulative_product(alphas);
-    for (float alpha_cumprod : alphas_cumprod) {
-        float alpha = std::sqrt(alpha_cumprod);
-        float sigma = std::sqrt(1.0f - alpha_cumprod);
-        float lambda = std::log(alpha) - std::log(sigma);
-
-        alpha_t.push_back(alpha);
-        sigma_t.push_back(sigma);
-        lambda_t.push_back(lambda);
-    }
-    
-    for (float alpha_cumprod : alphas_cumprod) {
-        float sigma = std::sqrt((1.0f - alpha_cumprod) / alpha_cumprod);
-        sigmas.push_back(sigma);
-    }
-    
+    // "leading" spacing: (arange(0, num_inference_steps) * step_ratio)[::-1] + steps_offset
+    // For 20 steps this gives 951, 901, ..., 51, 1
+    int step_ratio = num_train_timesteps / num_inference_steps;
     timesteps.clear();
-    timesteps.push_back(999);
-    timesteps.push_back(949);
-    timesteps.push_back(899);
-    timesteps.push_back(849);
-    timesteps.push_back(799);
-    timesteps.push_back(749);
-    timesteps.push_back(699);
-    timesteps.push_back(649);
-    timesteps.push_back(599);
-    timesteps.push_back(549);
-    timesteps.push_back(500);
-    timesteps.push_back(450);
-    timesteps.push_back(400);
-    timesteps.push_back(350);
-    timesteps.push_back(300);
-    timesteps.push_back(250);
-    timesteps.push_back(200);
-    timesteps.push_back(150);
-    timesteps.push_back(100);
-    timesteps.push_back(50);
-}
-
-std::vector<float>  datautil::step(int step, std::vector<float> sample, std::vector<float> model_output){
-  int step_index = step;
-  step = timesteps[step];
-
-
-  std::vector<float> return_vector;
-  int prev_timestep = (step_index == (int)timesteps.size() - 1) ? 0 : timesteps[step_index + 1];
-
-  bool lower_order_final = (step_index == (int)timesteps.size() - 1) &&
-                               true && (int)timesteps.size() < 15;
-
-  float alpha_t_here = alpha_t[step];
-  float sigma_t_here = sigma_t[step];
-
-
-  std::vector<float> x0_pred(sample.size());
-  for (size_t i = 0; i < sample.size(); ++i) {
-      x0_pred[i] = (sample[i] - sigma_t_here * model_output[i]) / alpha_t_here;
-      
-  }
-  for (int i = 0; i < solver_order - 1; ++i) {
-    for(size_t j = 0; j < sample.size(); ++j){
-      model_outputs[i][j] = model_outputs[i + 1][j];
+    for (int i = num_inference_steps - 1; i >= 0; --i) {
+        timesteps.push_back(i * step_ratio + steps_offset);
     }
-      
-  }
-  for(size_t j = 0; j < sample.size(); ++j){
-    model_outputs[solver_order - 1][j] = x0_pred[j];
-  }
-
-  if(lower_order_nums < 1 || lower_order_final){
-    return_vector = dpm_solver_first_order_update(x0_pred, prev_timestep, step, sample);
-  }else{
-    std::vector<int> timestep_list = {timesteps[step_index - 1], step};
-    return_vector = multistep_dpm_solver_second_order_update(prev_timestep, timestep_list, sample);
-  }
-
-  if(lower_order_nums < solver_order){
-      lower_order_nums += 1;
-  }
-  return return_vector;
 }
- 
+
+// DDIM step (eta = 0) for a v-prediction model, equivalent to diffusers DDIMScheduler.step
+std::vector<float>  datautil::step(int step, std::vector<float> sample, std::vector<float> model_output){
+  int t = timesteps[step];
+  int prev_t = t - num_train_timesteps / num_inference_steps;
+
+  float alpha_prod_t = alphas_cumprod[t];
+  float alpha_prod_t_prev = (prev_t >= 0) ? alphas_cumprod[prev_t] : final_alpha_cumprod;
+  float sqrt_alpha_t = std::sqrt(alpha_prod_t);
+  float sqrt_one_minus_alpha_t = std::sqrt(1.0f - alpha_prod_t);
+  float sqrt_alpha_prev = std::sqrt(alpha_prod_t_prev);
+  float sqrt_one_minus_alpha_prev = std::sqrt(1.0f - alpha_prod_t_prev);
+
+  std::vector<float> prev_sample(sample.size());
+  for (size_t i = 0; i < sample.size(); ++i) {
+      // v_prediction -> predicted original sample and predicted noise
+      float x0 = sqrt_alpha_t * sample[i] - sqrt_one_minus_alpha_t * model_output[i];
+      float eps = sqrt_alpha_t * model_output[i] + sqrt_one_minus_alpha_t * sample[i];
+      prev_sample[i] = sqrt_alpha_prev * x0 + sqrt_one_minus_alpha_prev * eps;
+  }
+  return prev_sample;
+}
+
 void datautil::get_timestep_embedding(int timestep, int embedding_dim, float timesteps_embeded[]) {
 
     uint64_t bufferSize;
@@ -289,6 +119,14 @@ void datautil::get_timestep_embedding(int timestep, int embedding_dim, float tim
     for(int i = 0; i < embedding_dim; ++i){
       timesteps_embeded[i] = *(ptr + i);
     }
+}
+
+int datautil::get_timestep_value(int step) {
+    if (step < 0 || step >= static_cast<int>(timesteps.size())) {
+      QNN_ERROR("get_timestep_value(): step %d out of range", step);
+      return 0;
+    }
+    return timesteps[step];
 }
 
 void fillDims(std::vector<size_t>& dims,

@@ -148,10 +148,22 @@ Java_com_example_automatic_1speech_1recognition_MainActivity_loadModelJNI(JNIEnv
                 assert(asset != nullptr);
 
                 audio_dataSize = AAsset_getLength(asset);
-                audio_buffer = (char *) malloc(sizeof(char) * audio_dataSize);
-                LOGI("ASRHelper: audio Size = %d\n",audio_dataSize);
-                AAsset_read(asset, audio_buffer, audio_dataSize);
+                if (audio_dataSize == 0) {
+                    AAsset_close(asset);
+                    return result;
+                }
+                audio_buffer = (char *) calloc(audio_dataSize, sizeof(char));
+                if (audio_buffer == nullptr) {
+                    AAsset_close(asset);
+                    return result;
+                }
+                LOGI("ASRHelper: audio Size = %zu\n",audio_dataSize);
+                int bytesRead = AAsset_read(asset, audio_buffer, audio_dataSize);
                 AAsset_close(asset);
+                if (bytesRead < 0 || (size_t) bytesRead != audio_dataSize) {
+                    free(audio_buffer);
+                    return result;
+                }
                 LOGI("ASRHelper: audio  = %c \n",audio_buffer[0]);
             }
 

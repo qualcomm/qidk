@@ -417,12 +417,27 @@ void speech_to_image::QnnSpeechToImage::executeLoop(){
   //Select the graph corresponding to the unet model for execution
   auto graphInfo = (*m_graphsInfo)[1];
 
+  //Resolve the unet inputs by name, the context binary order is (timestep, latent, text_emb)
+  uint32_t timestepIdx = 0, latentIdx = 1, textEmbIdx = 2;
+  for(uint32_t i=0; i<graphInfo.numInputTensors; i++){
+    const char *name = QNN_TENSOR_GET_NAME(input_tensors[1][i]);
+    if(name == nullptr) continue;
+    std::string tensorName(name);
+    if(tensorName == "timestep") timestepIdx = i;
+    else if(tensorName == "latent") latentIdx = i;
+    else if(tensorName == "text_emb") textEmbIdx = i;
+  }
+  QNN_INFO("unet inputs -> timestep:%u latent:%u text_emb:%u", timestepIdx, latentIdx, textEmbIdx);
+
   //Get the information of the output tensor (Required to configure the two buffers that will be used to keep the two outputs)
   size_t length{0};
   std::vector<size_t> dims;
   m_ioTensor.fillDims(dims, QNN_TENSOR_GET_DIMENSIONS(output_tensors[1][0]), QNN_TENSOR_GET_RANK(output_tensors[1][0]));
   datautil::StatusCode datautilStatus{datautil::StatusCode::SUCCESS};
   std::tie(datautilStatus, length) = datautil::calculateLength(dims, QNN_TENSOR_GET_DATA_TYPE(output_tensors[1][0]));
+
+  //Byte size of the text encoder output (differs from the unet output size)
+  size_t textEncLength = uncondBuffer_text_enc.dataSize;
 
   //Reserve space for the buffer that will keep the unconditional noise prediction
   uncondBuffer_noise_predict = QNN_CLIENT_BUFFER_INIT;
@@ -446,19 +461,19 @@ void speech_to_image::QnnSpeechToImage::executeLoop(){
     //Copy the unconditional text embedded in the output of the text_encoder
     uint8_t *uncond_buff = reinterpret_cast<uint8_t*>(uncondBuffer_text_enc.data);
     uint8_t *buff = reinterpret_cast<uint8_t*>(QNN_TENSOR_GET_CLIENT_BUF(output_tensors[0][0]).data);
-    for(size_t i=0; i<length; i++){
+    for(size_t i=0; i<textEncLength; i++){
       *(buff + i) = *(uncond_buff + i);
     }
 
     //Copy the output of the text encoder (the unconditioned one) in the input of the unet model    
     float *tmp_buff = nullptr;
     m_ioTensor.convertToFloat(&tmp_buff, &(output_tensors[0][0]));
-    m_ioTensor.copyFromFloatToNative(tmp_buff, &(input_tensors[1][2]));
+    m_ioTensor.copyFromFloatToNative(tmp_buff, &(input_tensors[1][textEmbIdx]));
+    free(tmp_buff);
     
-    //Generate the embeddings of the timeStep and put it in the corresponding input tensor
-    float timesteps_embeded[1280];
-    datautil::get_timestep_embedding(step, 1280, timesteps_embeded);
-    m_ioTensor.copyFromFloatToNative(timesteps_embeded, &(input_tensors[1][1]));
+    //The unet takes the raw scheduler timestep value ([1, 1] tensor)
+    float timestep_value = static_cast<float>(datautil::get_timestep_value(static_cast<int>(step)));
+    m_ioTensor.copyFromFloatToNative(&timestep_value, &(input_tensors[1][timestepIdx]));
 
     //Make the inference to get the unconditional noise prediction and copy the result in the corresponding buffer
     m_qnnFunctionPointers.qnnInterface.graphExecute(graphInfo.graph, input_tensors[1], graphInfo.numInputTensors, output_tensors[1], graphInfo.numOutputTensors, m_profileBackendHandle, nullptr);
@@ -469,25 +484,26 @@ void speech_to_image::QnnSpeechToImage::executeLoop(){
     //Copy the unconditional text embedded in the output of the text_encoder
     uint8_t *cond_buff = reinterpret_cast<uint8_t*>(condBuffer_text_enc.data);
     buff = reinterpret_cast<uint8_t*>(QNN_TENSOR_GET_CLIENT_BUF(output_tensors[0][0]).data);
-    for(size_t i=0; i<length; i++){
+    for(size_t i=0; i<textEncLength; i++){
       *(buff + i) = *(cond_buff + i);
     }
 
     //Copy the output of the text encoder (the conditioned one) in the input of the unet model
     tmp_buff = nullptr;
     m_ioTensor.convertToFloat(&tmp_buff, &(output_tensors[0][0]));
-    m_ioTensor.copyFromFloatToNative(tmp_buff, &(input_tensors[1][2]));
+    m_ioTensor.copyFromFloatToNative(tmp_buff, &(input_tensors[1][textEmbIdx]));
+    free(tmp_buff);
     //Make the inference to get the conditional noise prediction and copy the result in the corresponding buffer
     m_qnnFunctionPointers.qnnInterface.graphExecute(graphInfo.graph, input_tensors[1], graphInfo.numInputTensors, output_tensors[1], graphInfo.numOutputTensors, m_profileBackendHandle, nullptr);
 
     //TODO: Invoke the scheduller reinterpreting the buffers as the corresponding output data type
     output = datautil::run_scheduler(output_tensors[1][0],
                             uncondBuffer_noise_predict,
-                            input_tensors[1][0],
+                            input_tensors[1][latentIdx],
                             step);
     
 
-    m_ioTensor.copyFromFloatToNative(output.data(), &(input_tensors[1][0]));
+    m_ioTensor.copyFromFloatToNative(output.data(), &(input_tensors[1][latentIdx]));
 
   }
 
@@ -638,58 +654,45 @@ std::string speech_to_image::QnnSpeechToImage::runWhisperDecoder() {
     const bool hasAttention     = true;
 
     // Self KV caches (IN/OUT)
-    // K self IN
-    void*  k_self_in_ptr [NUM_DECODER_LAYERS];
-    size_t k_self_in_bytes[NUM_DECODER_LAYERS];
-    k_self_in_ptr [0] = QNN_TENSOR_GET_CLIENT_BUF(input_tensors [models::DECODER][decoder_input ::K_CACHE_SELF_0]).data;
-    k_self_in_bytes[0] = QNN_TENSOR_GET_CLIENT_BUF(input_tensors [models::DECODER][decoder_input ::K_CACHE_SELF_0]).dataSize;
-    k_self_in_ptr [1] = QNN_TENSOR_GET_CLIENT_BUF(input_tensors [models::DECODER][decoder_input ::K_CACHE_SELF_1]).data;
-    k_self_in_bytes[1] = QNN_TENSOR_GET_CLIENT_BUF(input_tensors [models::DECODER][decoder_input ::K_CACHE_SELF_1]).dataSize;
-    k_self_in_ptr [2] = QNN_TENSOR_GET_CLIENT_BUF(input_tensors [models::DECODER][decoder_input ::K_CACHE_SELF_2]).data;
-    k_self_in_bytes[2] = QNN_TENSOR_GET_CLIENT_BUF(input_tensors [models::DECODER][decoder_input ::K_CACHE_SELF_2]).dataSize;
-    k_self_in_ptr [3] = QNN_TENSOR_GET_CLIENT_BUF(input_tensors [models::DECODER][decoder_input ::K_CACHE_SELF_3]).data;
-    k_self_in_bytes[3] = QNN_TENSOR_GET_CLIENT_BUF(input_tensors [models::DECODER][decoder_input ::K_CACHE_SELF_3]).dataSize;
+    // Per-layer tensor indices; the table size is tied to NUM_DECODER_LAYERS so every
+    // array access below is bounds-checked by the loop condition (layer < NUM_DECODER_LAYERS).
+    static const int K_SELF_IN_IDX [NUM_DECODER_LAYERS] = {
+        decoder_input::K_CACHE_SELF_0, decoder_input::K_CACHE_SELF_1,
+        decoder_input::K_CACHE_SELF_2, decoder_input::K_CACHE_SELF_3};
+    static const int V_SELF_IN_IDX [NUM_DECODER_LAYERS] = {
+        decoder_input::V_CACHE_SELF_0, decoder_input::V_CACHE_SELF_1,
+        decoder_input::V_CACHE_SELF_2, decoder_input::V_CACHE_SELF_3};
+    static const int K_SELF_OUT_IDX[NUM_DECODER_LAYERS] = {
+        decoder_output::K_CACHE_SELF_0, decoder_output::K_CACHE_SELF_1,
+        decoder_output::K_CACHE_SELF_2, decoder_output::K_CACHE_SELF_3};
+    static const int V_SELF_OUT_IDX[NUM_DECODER_LAYERS] = {
+        decoder_output::V_CACHE_SELF_0, decoder_output::V_CACHE_SELF_1,
+        decoder_output::V_CACHE_SELF_2, decoder_output::V_CACHE_SELF_3};
 
-    // V self IN
-    void*  v_self_in_ptr [NUM_DECODER_LAYERS];
-    size_t v_self_in_bytes[NUM_DECODER_LAYERS];
-    v_self_in_ptr [0] = QNN_TENSOR_GET_CLIENT_BUF(input_tensors [models::DECODER][decoder_input ::V_CACHE_SELF_0]).data;
-    v_self_in_bytes[0] = QNN_TENSOR_GET_CLIENT_BUF(input_tensors [models::DECODER][decoder_input ::V_CACHE_SELF_0]).dataSize;
-    v_self_in_ptr [1] = QNN_TENSOR_GET_CLIENT_BUF(input_tensors [models::DECODER][decoder_input ::V_CACHE_SELF_1]).data;
-    v_self_in_bytes[1] = QNN_TENSOR_GET_CLIENT_BUF(input_tensors [models::DECODER][decoder_input ::V_CACHE_SELF_1]).dataSize;
-    v_self_in_ptr [2] = QNN_TENSOR_GET_CLIENT_BUF(input_tensors [models::DECODER][decoder_input ::V_CACHE_SELF_2]).data;
-    v_self_in_bytes[2] = QNN_TENSOR_GET_CLIENT_BUF(input_tensors [models::DECODER][decoder_input ::V_CACHE_SELF_2]).dataSize;
-    v_self_in_ptr [3] = QNN_TENSOR_GET_CLIENT_BUF(input_tensors [models::DECODER][decoder_input ::V_CACHE_SELF_3]).data;
-    v_self_in_bytes[3] = QNN_TENSOR_GET_CLIENT_BUF(input_tensors [models::DECODER][decoder_input ::V_CACHE_SELF_3]).dataSize;
+    void*       k_self_in_ptr  [NUM_DECODER_LAYERS] = {};
+    size_t      k_self_in_bytes[NUM_DECODER_LAYERS] = {};
+    void*       v_self_in_ptr  [NUM_DECODER_LAYERS] = {};
+    size_t      v_self_in_bytes[NUM_DECODER_LAYERS] = {};
+    const void* k_self_out_ptr  [NUM_DECODER_LAYERS] = {};
+    size_t      k_self_out_bytes[NUM_DECODER_LAYERS] = {};
+    const void* v_self_out_ptr  [NUM_DECODER_LAYERS] = {};
+    size_t      v_self_out_bytes[NUM_DECODER_LAYERS] = {};
+
+    for (int layer = 0; layer < NUM_DECODER_LAYERS; ++layer) {
+        const auto k_in  = QNN_TENSOR_GET_CLIENT_BUF(input_tensors [models::DECODER][K_SELF_IN_IDX [layer]]);
+        const auto v_in  = QNN_TENSOR_GET_CLIENT_BUF(input_tensors [models::DECODER][V_SELF_IN_IDX [layer]]);
+        const auto k_out = QNN_TENSOR_GET_CLIENT_BUF(output_tensors[models::DECODER][K_SELF_OUT_IDX[layer]]);
+        const auto v_out = QNN_TENSOR_GET_CLIENT_BUF(output_tensors[models::DECODER][V_SELF_OUT_IDX[layer]]);
+        k_self_in_ptr   [layer] = k_in.data;   k_self_in_bytes [layer] = k_in.dataSize;
+        v_self_in_ptr   [layer] = v_in.data;   v_self_in_bytes [layer] = v_in.dataSize;
+        k_self_out_ptr  [layer] = k_out.data;  k_self_out_bytes[layer] = k_out.dataSize;
+        v_self_out_ptr  [layer] = v_out.data;  v_self_out_bytes[layer] = v_out.dataSize;
+    }
 
     // Outputs
     auto& out_logits_buf   = output_tensors[models::DECODER][decoder_output::LOGITS];
     const void* out_logits_ptr   = QNN_TENSOR_GET_CLIENT_BUF(out_logits_buf).data;
     size_t      out_logits_bytes = QNN_TENSOR_GET_CLIENT_BUF(out_logits_buf).dataSize;
-
-    // K self OUT
-    const void* k_self_out_ptr [NUM_DECODER_LAYERS];
-    size_t      k_self_out_bytes[NUM_DECODER_LAYERS];
-    k_self_out_ptr [0] = QNN_TENSOR_GET_CLIENT_BUF(output_tensors[models::DECODER][decoder_output::K_CACHE_SELF_0]).data;
-    k_self_out_bytes[0] = QNN_TENSOR_GET_CLIENT_BUF(output_tensors[models::DECODER][decoder_output::K_CACHE_SELF_0]).dataSize;
-    k_self_out_ptr [1] = QNN_TENSOR_GET_CLIENT_BUF(output_tensors[models::DECODER][decoder_output::K_CACHE_SELF_1]).data;
-    k_self_out_bytes[1] = QNN_TENSOR_GET_CLIENT_BUF(output_tensors[models::DECODER][decoder_output::K_CACHE_SELF_1]).dataSize;
-    k_self_out_ptr [2] = QNN_TENSOR_GET_CLIENT_BUF(output_tensors[models::DECODER][decoder_output::K_CACHE_SELF_2]).data;
-    k_self_out_bytes[2] = QNN_TENSOR_GET_CLIENT_BUF(output_tensors[models::DECODER][decoder_output::K_CACHE_SELF_2]).dataSize;
-    k_self_out_ptr [3] = QNN_TENSOR_GET_CLIENT_BUF(output_tensors[models::DECODER][decoder_output::K_CACHE_SELF_3]).data;
-    k_self_out_bytes[3] = QNN_TENSOR_GET_CLIENT_BUF(output_tensors[models::DECODER][decoder_output::K_CACHE_SELF_3]).dataSize;
-
-    // V self OUT
-    const void* v_self_out_ptr [NUM_DECODER_LAYERS];
-    size_t      v_self_out_bytes[NUM_DECODER_LAYERS];
-    v_self_out_ptr [0] = QNN_TENSOR_GET_CLIENT_BUF(output_tensors[models::DECODER][decoder_output::V_CACHE_SELF_0]).data;
-    v_self_out_bytes[0] = QNN_TENSOR_GET_CLIENT_BUF(output_tensors[models::DECODER][decoder_output::V_CACHE_SELF_0]).dataSize;
-    v_self_out_ptr [1] = QNN_TENSOR_GET_CLIENT_BUF(output_tensors[models::DECODER][decoder_output::V_CACHE_SELF_1]).data;
-    v_self_out_bytes[1] = QNN_TENSOR_GET_CLIENT_BUF(output_tensors[models::DECODER][decoder_output::V_CACHE_SELF_1]).dataSize;
-    v_self_out_ptr [2] = QNN_TENSOR_GET_CLIENT_BUF(output_tensors[models::DECODER][decoder_output::V_CACHE_SELF_2]).data;
-    v_self_out_bytes[2] = QNN_TENSOR_GET_CLIENT_BUF(output_tensors[models::DECODER][decoder_output::V_CACHE_SELF_2]).dataSize;
-    v_self_out_ptr [3] = QNN_TENSOR_GET_CLIENT_BUF(output_tensors[models::DECODER][decoder_output::V_CACHE_SELF_3]).data;
-    v_self_out_bytes[3] = QNN_TENSOR_GET_CLIENT_BUF(output_tensors[models::DECODER][decoder_output::V_CACHE_SELF_3]).dataSize;
 
     // ---------------- Initial tokens & state ----------------
     {

@@ -19,7 +19,7 @@ RUN chmod -R 777 /usr/venv
 RUN python3 -m pip install --upgrade pip
 RUN . /usr/venv/bin/activate && pip3 --no-cache-dir install pip-tools wheel rich jupyter
 RUN . /usr/venv/bin/activate && pip3 --no-cache-dir install --no-deps tensorflow==2.10.1 tflite==2.3.0
-RUN . /usr/venv/bin/activate && pip3 --no-cache-dir install --no-deps torch==1.13.1 torchvision==0.14.1 torchaudio==0.13.1 --extra-index-url https://download.pytorch.org/whl/cpu
+RUN . /usr/venv/bin/activate && pip3 --no-cache-dir install --no-deps torch==1.13.1 torchvision==0.14.1 torchaudio==0.13.1 --index-url https://download.pytorch.org/whl/cpu
 
 # Remove torch C++ include headers (only needed to build PyTorch extensions from
 # source, not for model conversion or inference). Saves ~1.5GB.
