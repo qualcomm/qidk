@@ -47,6 +47,8 @@ std::vector<int32_t> tokenize(std::string& text);
 void generateNormalNumber(float mean, float stddev, int size, float *output);
 
 void get_timestep_embedding(int timestep, int embedding_dim, float timesteps_embeded[]);
+// Returns the scheduler timestep value (e.g. 999, 949, ...) for the given inference step index.
+int get_timestep_value(int step);
 std::vector<float> run_scheduler(Qnn_Tensor_t noise_pred_uncond,
               Qnn_ClientBuffer_t noise_pred_cond,
               Qnn_Tensor_t latent_in,

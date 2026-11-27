@@ -53,34 +53,16 @@ export QNN_SDK_ROOT=<path to QAIRT SDK>
 ## Tools
 - Download [Android Studio](https://developer.android.com/studio/archive). **App is tested with Android Studio Meerkat Version 2024.3.1.**
 
-## Setup and Compilation Instructions
-### Compiling dependencies
-To make the application work you must compile two rust libraries that are used by the application to work with inputs and outputs of the models.
+## Setup Instructions
+ 
+1) Download the Stable Diffusion binaries from AIHUB: [Stable-Diffusion-v2.1](https://aihub.qualcomm.com/mobile/models/stable_diffusion_v2_1?searchTerm=stable)
 
-Before compiling, you need to install rust and the dependencies:
+2) Download whisper_encoder_tiny.bin (from [AI Hub Precompiled](https://huggingface.co/qualcomm/Whisper-Tiny/tree/c84e283908f77baaaeaca983b495d1179a9334a1/precompiled/qualcomm-snapdragon-8-elite-for-galaxy)) and whisper_decoder_tiny.bin (from [AI Hub Precompiled](https://huggingface.co/qualcomm/Whisper-Tiny/tree/c84e283908f77baaaeaca983b495d1179a9334a1/precompiled/qualcomm-snapdragon-8-elite-for-galaxy))
 
-```bash
-curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh
-rustup target add aarch64-linux-android
-cargo install cargo-ndk
-```
 
-Then to compile you have to go to the directory *tokenizer* and compile the library with:
-
-```bash
-cargo ndk -t arm64-v8a build --release
-```
-
-Then you have to do the same with the directory *detokenizer*.
-
-```bash
-cargo ndk -t arm64-v8a build --release
-```
 
 ### Libraries to put in  *speech_to_image/app/src/main/jniLibs/arm64-v8a*:
 - libc++_shared.so (from *android-ndk-r27c/toolchains/llvm/prebuilt/linux-x86_64/sysroot/usr/lib/aarch64-linux-android*)
-- libtokenizer.so (compiled rust library, in *tokenizer/target/aarch64-linux-android/release*)
-- libdetokenizer.so (compiled rust library, in *detokenizer/target/aarch64-linux-android/release*)
 - libQnnHtpVXX.so (from *$QNN_SDK_ROOT/lib/hexagon-vXX/unsigned*)
 - libQnnHtpVXXSkel.so (from *$QNN_SDK_ROOT/lib/hexagon-vXX/unsigned*)
 - libQnnHtp.so (from *$QNN_SDK_ROOT/lib/aarch64-android*)
@@ -99,16 +81,15 @@ source scritps/resolveDependencies.sh
 ### Assets to put in *speech_to_image/app/src/main/assets*:
 - tokenizer.json (from [Hugging face](https://huggingface.co/openai/clip-vit-base-patch32/blob/main/tokenizer.json))
 - tokenizer.json (from [Hugging face](https://huggingface.co/openai/whisper-small/blob/main/tokenizer.json), rename it to *detokenizer.json*)
-- text_encoder.bin (from [Qualcomm Package Manager](https://qpm.qualcomm.com/#/main/tools/details/Tutorial_for_Stable_Diffusion_2_1_Compute))
-- unet.bin (from [Qualcomm Package Manager](https://qpm.qualcomm.com/#/main/tools/details/Tutorial_for_Stable_Diffusion_2_1_Compute))
-- vae_decoder.bin (from [Qualcomm Package Manager](https://qpm.qualcomm.com/#/main/tools/details/Tutorial_for_Stable_Diffusion_2_1_Compute))
-- whisper_encoder_tiny.bin (from [AI Hub Precompiled](https://huggingface.co/qualcomm/Whisper-Tiny/tree/c84e283908f77baaaeaca983b495d1179a9334a1/precompiled/qualcomm-snapdragon-8-elite-for-galaxy))
-- whisper_decoder_tiny.bin (from [AI Hub Precompiled](https://huggingface.co/qualcomm/Whisper-Tiny/tree/c84e283908f77baaaeaca983b495d1179a9334a1/precompiled/qualcomm-snapdragon-8-elite-for-galaxy))
+- text_encoder.bin 
+- unet.bin 
+- vae_decoder.bin 
+- whisper_encoder_tiny.bin
+- whisper_decoder_tiny.bin
 - mel80.bin (from [log_mel_spectrogram/assets](https://github.com/psmdv/log_mel_spectrogram/tree/main/assets))
 - t_emb_0.raw, ..., t_emb19.raw (use the *python_scripts/generate_t_emb_and_empty_tokens.py* script)
 - tokens.raw (use the *python_scripts/generate_t_emb_and_empty_tokens.py* script)
 
-To generate Stable Diffusion binaries (text_encoder, unet, and vae_decoder), follow the tutorial steps: first optimize and export the PyTorch model using AIMET, then prepare and convert the ONNX model to Qualcomm NN format.
 
 ### Other dependencies
 To make the application work you have to copy [log_mel_spectrogram.cpp](https://github.com/psmdv/log_mel_spectrogram/tree/main/src/log_mel_spectrogram.cpp) and [wavreader.cpp](https://github.com/psmdv/log_mel_spectrogram/tree/main/src/wavreader.cpp) in *speech_to_image\app\src\main\cpp\speech_to_image\src\LogMel\src*, aswell as their headers: [log_mal_spectrogram.hpp](https://github.com/psmdv/log_mel_spectrogram/blob/main/inc/log_mel_spectrogram.hpp) and [wavreader.h](https://github.com/psmdv/log_mel_spectrogram/blob/main/inc/wavreader.h) in *speech_to_image\app\src\main\cpp\speech_to_image\src\LogMel\include*

@@ -75,8 +75,6 @@ dependencies {
     implementation(libs.androidx.media3.common.ktx)
     implementation(libs.material)
     implementation(libs.accompanist.permissions)
-    implementation(libs.api)
-    implementation(libs.tokenizers)
     implementation(libs.androidx.foundation.layout.android)
     implementation(libs.androidx.foundation.layout.android)
     implementation(libs.androidx.foundation.android)
